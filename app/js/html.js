@@ -1,50 +1,81 @@
-// Small HTML helpers shared by the views. Everything is escaped before it goes in.
+// Markup helpers shared by every view. Nothing here trusts its input: each value is escaped
+// before it reaches the page, so a label with an ampersand or a quote cannot break the markup.
 
+const REPLACEMENTS = {
+  '&': '&#38;',
+  '<': '&#60;',
+  '>': '&#62;',
+  '"': '&#34;',
+  "'": '&#39;',
+};
+
+const UNSAFE = /[&<>"']/g;
+
+function entity(char) {
+  return REPLACEMENTS[char] ?? char;
+}
+
+/** Text safe to drop between two tags. */
 export function esc(value) {
-  return String(value ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+  if (value === null || value === undefined) return '';
+  return String(value).replace(UNSAFE, entity);
 }
 
+/** Text safe to drop inside a quoted attribute value. */
 export function attr(value) {
-  return esc(value).replace(/"/g, '&quot;');
+  return esc(value);
 }
 
-/** Route links: a hash route, always escaping the pieces. */
+/** Hash router links. */
 export function href(path) {
   return `#${path}`;
 }
 
 export function indicatorHref(id) {
-  return `#/indicator/${encodeURIComponent(id)}`;
+  return href(`/indicator/${encodeURIComponent(id)}`);
 }
 
 export function topicHref(slug) {
-  return `#/topic/${encodeURIComponent(slug)}`;
+  return href(`/topic/${encodeURIComponent(slug)}`);
 }
 
+/**
+ * A card: an optional heading row (title, note under it, extra tools on the right) above the
+ * body. Level picks the heading tag so a page never skips a rank.
+ */
 export function panel(title, body, opts = {}) {
-  const head = title
-    ? `<div class="panel-head"><div class="grow"><h${opts.level || 2}>${title}</h${opts.level || 2}>${
-        opts.note ? `<p class="panel-note">${opts.note}</p>` : ''
-      }</div>${opts.tools || ''}</div>`
-    : '';
-  return `<section class="panel${opts.cls ? ` ${opts.cls}` : ''}">${head}${body}</section>`;
+  const level = opts.level || 2;
+  const modifiers = opts.cls ? ` ${opts.cls}` : '';
+  if (!title) return `<section class="panel${modifiers}">${body}</section>`;
+
+  const note = opts.note ? `<p class="panel-note">${opts.note}</p>` : '';
+  const tools = opts.tools || '';
+  const heading = `<h${level}>${title}</h${level}>`;
+
+  return [
+    `<section class="panel${modifiers}">`,
+    `<div class="panel-head"><div class="grow">${heading}${note}</div>${tools}</div>`,
+    body,
+    '</section>',
+  ].join('');
 }
 
+/** The trail at the top of a page; the last item is the page itself, not a link. */
 export function crumbs(items) {
-  return `<nav class="crumbs" aria-label="Breadcrumb">${items
-    .map((it, i) =>
-      i === items.length - 1
-        ? `<strong>${esc(it.label)}</strong>`
-        : `<a href="${href(it.path)}">${esc(it.label)}</a><span aria-hidden="true">/</span>`,
-    )
-    .join('')}</nav>`;
+  const parts = items.map((item, index) => {
+    if (index === items.length - 1) return `<strong>${esc(item.label)}</strong>`;
+    return `<a href="${href(item.path)}">${esc(item.label)}</a><span aria-hidden="true">/</span>`;
+  });
+  return `<nav class="crumbs" aria-label="Breadcrumb">${parts.join('')}</nav>`;
 }
 
-/** An empty element a chart renders into, keyed by a data attribute. */
+/** An empty box a chart is drawn into, found later by its data-chart key. */
 export function chartSlot(key, cls = '') {
-  return `<div class="chart-host" data-chart="${attr(key)}"${cls ? ` data-cls="${attr(cls)}"` : ''}></div>`;
+  const hint = cls ? ` data-cls="${attr(cls)}"` : '';
+  return `<div class="chart-host" data-chart="${attr(key)}"${hint}></div>`;
 }
 
+/** One titled figure. The value arrives as markup so callers can bold or link it. */
 export function tile(k, v) {
   return `<div class="tile"><div class="k">${esc(k)}</div><div class="v">${v}</div></div>`;
 }

@@ -1,9 +1,10 @@
-// The index over the published series: which indicator sits in which topic, its latest
-// observation, and small lookups the views share. Nothing here draws anything.
+// A read-only index over the published dataset. Views ask this module questions — which
+// series belongs to a topic, what the newest figure is, how the region ranks — and it never
+// draws anything itself.
 
 import { INDICATORS, SERIES, TOPICS, PYRAMID, PEERS, PEER_SERIES } from './data/indicators.js';
 
-const BY_ID = new Map(INDICATORS.map((m) => [m.id, m]));
+const META_BY_ID = new Map(INDICATORS.map((indicator) => [indicator.id, indicator]));
 
 export const indicators = INDICATORS;
 export const topics = TOPICS;
@@ -12,119 +13,138 @@ export const peerSeries = PEER_SERIES;
 export const pyramid = PYRAMID;
 
 export function meta(id) {
-  return BY_ID.get(id) || null;
+  return META_BY_ID.get(id) ?? null;
 }
 
 export function series(id) {
-  return SERIES[id] || [];
+  return SERIES[id] ?? [];
 }
 
-/** The last observation, as [year, value]. */
+/** Newest observation, as [year, value]. */
 export function latest(id) {
-  const s = series(id);
-  return s.length ? s[s.length - 1] : null;
+  const points = series(id);
+  return points.length ? points[points.length - 1] : null;
 }
 
-/** The first observation, as [year, value]. */
+/** Oldest observation, as [year, value]. */
 export function earliest(id) {
-  const s = series(id);
-  return s.length ? s[0] : null;
+  const points = series(id);
+  return points.length ? points[0] : null;
 }
 
-/** The value in a given year, or the closest earlier one. */
+/** The observation for `year`, falling back to the nearest year before it. */
 export function at(id, year) {
-  const s = series(id);
-  let best = null;
-  for (const [y, v] of s) if (y <= year) best = [y, v];
-  return best;
+  let found = null;
+  for (const point of series(id)) {
+    if (point[0] > year) break;
+    found = point;
+  }
+  return found;
 }
 
-/** Every observation inside [from, to]. */
+/** Every observation inside the closed window [from, to]. */
 export function within(id, from, to) {
-  return series(id).filter(([y]) => y >= from && y <= to);
+  return series(id).filter((point) => point[0] >= from && point[0] <= to);
 }
 
-/** Indicators of one topic, in the order the data file lists them. */
+/** One topic's indicators, in file order. */
 export function byTopic(topic) {
-  return INDICATORS.filter((m) => m.topic === topic);
+  return INDICATORS.filter((indicator) => indicator.topic === topic);
 }
 
-/** The year range the site covers, across all series. */
+/** [firstYear, lastYear] across every published series. */
 export function span() {
-  let lo = Infinity;
-  let hi = -Infinity;
-  for (const m of INDICATORS) {
-    for (const [y] of series(m.id)) {
-      if (y < lo) lo = y;
-      if (y > hi) hi = y;
-    }
+  let first = Infinity;
+  let last = -Infinity;
+
+  for (const indicator of INDICATORS) {
+    const points = series(indicator.id);
+    if (!points.length) continue;
+    if (points[0][0] < first) first = points[0][0];
+    if (points[points.length - 1][0] > last) last = points[points.length - 1][0];
   }
-  return [lo, hi];
+
+  return [first, last];
 }
 
-/** The latest year that most indicators reach: the site's "as of" year. */
+/** The year most indicators end on — the site's "as of" year. */
 export function referenceYear() {
-  const counts = new Map();
-  for (const m of INDICATORS) {
-    const last = latest(m.id);
-    if (last) counts.set(last[0], (counts.get(last[0]) || 0) + 1);
+  const tally = new Map();
+
+  for (const indicator of INDICATORS) {
+    const newest = latest(indicator.id);
+    if (!newest) continue;
+    tally.set(newest[0], (tally.get(newest[0]) ?? 0) + 1);
   }
-  let year = 0;
-  let best = -1;
-  for (const [y, n] of counts) {
-    if (n > best || (n === best && y > year)) {
-      best = n;
-      year = y;
+
+  let winner = 0;
+  let votes = -1;
+  for (const [year, count] of tally) {
+    if (count > votes || (count === votes && year > winner)) {
+      votes = count;
+      winner = year;
     }
   }
-  return year;
+
+  return winner;
 }
 
-/** A peer block: {label, unit, dec, data: {ISO: {year: value}}}. */
+/** A peer block: { label, unit, dec, data: { ISO: { year: value } } }. */
 export function peerBlock(metric) {
-  return PEER_SERIES[metric] || null;
+  return PEER_SERIES[metric] ?? null;
 }
 
-/** A peer's value for a metric in a year, nearest earlier year accepted. */
+/** A country's figure for a metric in `year`, accepting the nearest earlier report. */
 export function peerAt(metric, iso, year) {
   const block = peerBlock(metric);
-  if (!block) return null;
-  const rows = block.data[iso];
+  const rows = block?.data?.[iso];
   if (!rows) return null;
-  let best = null;
+
+  let hit = null;
   for (const key of Object.keys(rows)) {
-    const y = Number(key);
-    if (y <= year && (!best || y > best[0])) best = [y, rows[key]];
+    const reported = Number(key);
+    if (reported <= year && (hit === null || reported > hit[0])) hit = [reported, rows[key]];
   }
-  return best;
+  return hit;
 }
 
-/** All peers' latest values for a metric, ranked high to low. */
+/** Every peer's latest figure for a metric, highest first. */
 export function peerRanking(metric) {
   const block = peerBlock(metric);
   if (!block) return [];
-  return PEERS.map(([iso, name]) => {
-    const rows = block.data[iso] || {};
-    const years = Object.keys(rows).map(Number).sort((a, b) => b - a);
-    const y = years[0];
-    return { iso, name, year: y ?? null, value: y === undefined ? null : rows[y] };
-  })
-    .filter((r) => r.value !== null)
-    .sort((a, b) => b.value - a.value);
+
+  const rows = [];
+
+  for (const [iso, name] of PEERS) {
+    const values = block.data[iso];
+    if (!values) continue;
+
+    const years = Object.keys(values).map(Number).sort((a, b) => b - a);
+    if (!years.length) continue;
+
+    rows.push({ iso, name, year: years[0], value: values[years[0]] });
+  }
+
+  return rows.sort((a, b) => b.value - a.value);
 }
 
-/** The indicators whose latest value moved most since `back` years earlier, by percentage. */
+/** The series that moved most, in absolute percentage terms, over the last `back` years. */
 export function movers(back = 10, limit = 8) {
-  const out = [];
-  for (const m of INDICATORS) {
-    const last = latest(m.id);
-    if (!last) continue;
-    const base = at(m.id, last[0] - back);
-    if (!base || base[0] === last[0] || !base[1]) continue;
-    const change = ((last[1] - base[1]) / Math.abs(base[1])) * 100;
+  const found = [];
+
+  for (const indicator of INDICATORS) {
+    const newest = latest(indicator.id);
+    if (!newest) continue;
+
+    const base = at(indicator.id, newest[0] - back);
+    if (!base || base[0] === newest[0] || !base[1]) continue;
+
+    const change = ((newest[1] - base[1]) / Math.abs(base[1])) * 100;
     if (!Number.isFinite(change)) continue;
-    out.push({ id: m.id, meta: m, from: base, to: last, change });
+
+    found.push({ id: indicator.id, meta: indicator, from: base, to: newest, change });
   }
-  out.sort((a, b) => Math.abs(b.change) - Math.abs(a.change));
-  return out.slice(0, limit);
+
+  found.sort((a, b) => Math.abs(b.change) - Math.abs(a.change));
+  return found.slice(0, limit);
 }

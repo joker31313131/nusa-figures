@@ -5,7 +5,7 @@
 import { chartSlot, crumbs, esc, panel } from '../html.js';
 import { compact, num, usd } from '../format.js';
 import { meta, peerAt, peerBlock, peerRanking, peers } from '../registry.js';
-import { barChart, gutterFor, labelWidth, lineChart } from '../charts.js';
+import { barChart, gutterFor, labelWidth, lineChart, scatterChart } from '../charts.js';
 
 const METRICS = [
   ['pop.total', 'Population', (v) => compact(v, 2)],
@@ -206,121 +206,16 @@ function clamp(raw, lo, hi) {
   return Math.max(lo, Math.min(hi, Math.round(n)));
 }
 
-/** A hand-drawn scatter, since the chart kit only does lines and bars. */
+/** The scatter of income against life expectancy, drawn by the chart kit. */
 function scatterPlot(points, year) {
-  const NS = 'http://www.w3.org/2000/svg';
-  // A narrower viewBox than the other charts: this panel is half-width, so a
-  // 720-unit canvas would shrink the axis type below the size that reads on screen.
-  const W = 560;
-  const H = 340;
-  const pad = { t: 14, r: 18, b: 40, l: 52 };
-  const svg = document.createElementNS(NS, 'svg');
-  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
-  svg.setAttribute('role', 'img');
-  svg.setAttribute('aria-label', `GDP per person against life expectancy, ASEAN, ${year}`);
-
-  const xs = points.map((p) => p.x);
-  const ys = points.map((p) => p.y);
-  const x0 = Math.min(...xs) * 0.92;
-  const x1 = Math.max(...xs) * 1.04;
-  const y0 = Math.min(...ys) - 1.5;
-  const y1 = Math.max(...ys) + 1;
-
-  // Thousands, not "26 thousand": five ticks have to sit side by side under a
-  // half-width panel without touching each other.
-  const kFmt = (v) => (Math.abs(v) >= 1000 ? `$${num(v / 1000, 0)}k` : `$${num(v, 0)}`);
-  const yLabels = [0, 1, 2, 3, 4].map((i) => num(y0 + ((y1 - y0) / 4) * i, 0));
-  pad.l = Math.max(34, Math.min(70, gutterFor(yLabels, 10)));
-
-  const sx = (v) => pad.l + ((v - x0) / (x1 - x0)) * (W - pad.l - pad.r);
-  const sy = (v) => H - pad.b - ((v - y0) / (y1 - y0)) * (H - pad.t - pad.b);
-
-  const mk = (name, attrs) => {
-    const n = document.createElementNS(NS, name);
-    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
-    return n;
-  };
-  const label = (content, attrs) => {
-    const n = mk('text', attrs);
-    n.textContent = content;
-    n.setAttribute('class', 'axis');
-    return n;
-  };
-
-  for (let i = 0; i <= 4; i++) {
-    const v = y0 + ((y1 - y0) / 4) * i;
-    svg.append(mk('line', { class: 'gridline', x1: pad.l, x2: W - pad.r, y1: sy(v), y2: sy(v) }));
-    svg.append(label(num(v, 0), { x: pad.l - 8, y: sy(v) + 3.5, 'text-anchor': 'end' }));
-  }
-  for (let i = 0; i <= 4; i++) {
-    const v = x0 + ((x1 - x0) / 4) * i;
-    const anchor = i === 0 ? 'start' : i === 4 ? 'end' : 'middle';
-    svg.append(label(kFmt(v), { x: sx(v), y: H - 14, 'text-anchor': anchor }));
-  }
-
-  // Dots first, then their labels on top of them.
-  const dots = [];
-  for (const p of points) {
-    const isId = p.iso === 'IDN';
-    const r = isId ? 6.5 : 4.4;
-    dots.push({ cx: sx(p.x), cy: sy(p.y), r });
-    svg.append(mk('circle', {
-      cx: sx(p.x), cy: sy(p.y), r,
-      fill: isId ? '#b4632a' : 'var(--accent)', opacity: isId ? 1 : 0.62,
-    }));
-  }
-
-  // Point labels get a declutter pass. A label is a box, not a point: each candidate
-  // position is rejected when it lands on an already-placed label *or* on any dot,
-  // which is what put "Laos" and "Cambodia" straight through their own markers.
-  const boxes = [];
-  for (const b of dots) {
-    boxes.push({ x0: b.cx - b.r - 1, x1: b.cx + b.r + 1, y: b.cy, dot: true });
-  }
-  const STEP = 12.5;
-  const collides = (x0b, x1b, yb) =>
-    boxes.some((b) => Math.abs(b.y - yb) < (b.dot ? 11 : 12.5) && x0b < b.x1 + 4 && x1b > b.x0 - 4);
-
-  for (const p of [...points].sort((a, b) => a.y - b.y)) {
-    const isId = p.iso === 'IDN';
-    const cx = sx(p.x);
-    const cy = sy(p.y);
-    const w = labelWidth(p.name);
-    const gap = isId ? 9 : 7;
-
-    let chosen = null;
-    // Candidate slots, nearest first: alternate right/left, and step down, then up.
-    const slots = [];
-    for (let k = 0; k < 14; k++) {
-      const dy = Math.ceil(k / 2) * STEP * (k % 2 === 0 ? 1 : -1);
-      slots.push(dy);
-    }
-    for (const dy of slots) {
-      if (chosen) break;
-      const ay = cy + 3.5 + dy;
-      if (ay < pad.t + 4 || ay > H - pad.b + 2) continue;
-      const sides = [['start', cx + gap], ['end', cx - gap]];
-      for (const [anchor, ax] of sides) {
-        const x0b = anchor === 'start' ? ax : ax - w;
-        const x1b = anchor === 'start' ? ax + w : ax;
-        if (x0b < pad.l - 2 || x1b > W - pad.r + 2) continue;
-        if (collides(x0b, x1b, ay)) continue;
-        chosen = { anchor, ax, ay, x0b, x1b };
-        break;
-      }
-    }
-    if (!chosen) {
-      const anchor = 'start';
-      const ax = cx + gap;
-      chosen = { anchor, ax, ay: cy + 3.5, x0b: ax, x1b: ax + w };
-    }
-    boxes.push({ x0: chosen.x0b, x1: chosen.x1b, y: chosen.ay });
-    svg.append(label(p.name, {
-      x: chosen.ax, y: chosen.ay, 'text-anchor': chosen.anchor,
-      style: isId ? 'font-weight:700;fill:var(--ink)' : '',
-    }));
-  }
-  return svg;
+  return scatterChart(
+    points.map((p) => ({ label: p.name, x: p.x, y: p.y, highlight: p.iso === 'IDN' })),
+    {
+      xFormat: (v) => `$${num(v / 1000, 0)}k`,
+      yFormat: (v) => num(v, 0),
+      aria: `GDP per person against life expectancy, ASEAN, ${year}`,
+    },
+  );
 }
 
 /** Several series on one canvas, each scaled to the shared y range. */
