@@ -1,0 +1,19 @@
+HTTP/2 200 
+date: Wed, 25 Nov 2026 21:58:22 GMT
+content-type: application/gzip
+content-length: 8563225
+cache-control: no-store, no-transform
+content-disposition: attachment; filename="best-national-statistics-site-20261126-0539-kit.tar.gz"
+etag: "73b993a628285ff7858c57daa99fa05f2a0c039dcbcb5186371681502e20f8e2"
+vary: accept-encoding
+strict-transport-security: max-age=15552000
+referrer-policy: strict-origin-when-cross-origin
+x-content-type-options: nosniff
+x-kit-sha256: 73b993a628285ff7858c57daa99fa05f2a0c039dcbcb5186371681502e20f8e2
+x-kit-tarball-sha256: 0924f8ce15200da9b6e90e2d60866a17306698be6b298eeb6574af4ec9f01b81
+x-makefun-kit-served-level: 50
+cf-cache-status: BYPASS
+server: cloudflare
+cf-ray: a603ea179c777979-SIN
+alt-svc: h3=":443"; ma=86400
+
